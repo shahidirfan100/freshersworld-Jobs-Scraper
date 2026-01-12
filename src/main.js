@@ -572,21 +572,34 @@ async function main() {
 
         const crawler = new CheerioCrawler({
             proxyConfiguration: proxyConf,
-            maxRequestRetries: 2,  // Reduced retries for speed
+            maxRequestRetries: 3,  // More retries for reliability
             useSessionPool: true,
             persistCookiesPerSession: true,
             sessionPoolOptions: {
-                maxPoolSize: 30,  // More sessions for better distribution
+                maxPoolSize: 50,  // Large pool for better IP rotation
+                sessionOptions: {
+                    maxUsageCount: 30,  // Rotate sessions frequently
+                },
             },
-            minConcurrency: 5,  // Never drop below 5 concurrent requests
-            maxConcurrency: 20,  // Increased for maximum speed
-            requestHandlerTimeoutSecs: 30,  // Faster timeout
-            navigationTimeoutSecs: 20,  // Fast page load timeout
+            minConcurrency: 3,  // Start gentle
+            maxConcurrency: 10,  // Balanced for speed + stealth
+            requestHandlerTimeoutSecs: 45,  // Reasonable timeout
+            navigationTimeoutSecs: 30,  // Allow slower responses
             additionalMimeTypes: ['application/json'],
 
-            // Stealth: Add random headers to each request
+            // Autoscaling for adaptive load management
+            autoscaledPoolOptions: {
+                desiredConcurrencyRatio: 0.8,
+                scaleUpStepRatio: 0.1,
+                scaleDownStepRatio: 0.2,  // Quick scale down on issues
+            },
+
+            // Stealth: Add random headers and delay to each request
             preNavigationHooks: [
                 async ({ request }) => {
+                    // Random delay 200-600ms for stealth (fast but not bot-like)
+                    await new Promise(r => setTimeout(r, 200 + Math.random() * 400));
+
                     request.headers = {
                         ...request.headers,
                         'User-Agent': getRandomUserAgent(),
@@ -600,7 +613,9 @@ async function main() {
                         'Sec-Fetch-Dest': 'document',
                         'Sec-Fetch-Mode': 'navigate',
                         'Sec-Fetch-Site': 'same-origin',
+                        'Sec-Fetch-User': '?1',
                         'Cache-Control': 'max-age=0',
+                        'Pragma': 'no-cache',
                     };
                 }
             ],
