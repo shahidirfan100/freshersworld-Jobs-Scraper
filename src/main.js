@@ -572,33 +572,37 @@ async function main() {
 
         const crawler = new CheerioCrawler({
             proxyConfiguration: proxyConf,
-            maxRequestRetries: 3,  // More retries for reliability
+            maxRequestRetries: 2,  // Fast retries
             useSessionPool: true,
             persistCookiesPerSession: true,
             sessionPoolOptions: {
-                maxPoolSize: 50,  // Large pool for better IP rotation
+                maxPoolSize: 100,  // Large pool for fast rotation
                 sessionOptions: {
-                    maxUsageCount: 30,  // Rotate sessions frequently
+                    maxUsageCount: 20,  // Rotate frequently
                 },
             },
-            minConcurrency: 3,  // Start gentle
-            maxConcurrency: 10,  // Balanced for speed + stealth
-            requestHandlerTimeoutSecs: 45,  // Reasonable timeout
-            navigationTimeoutSecs: 30,  // Allow slower responses
+            minConcurrency: 5,  // Start fast
+            maxConcurrency: 15,  // High concurrency for speed
+            requestHandlerTimeoutSecs: 30,  // Fast timeout
+            navigationTimeoutSecs: 20,  // Quick page loads
             additionalMimeTypes: ['application/json'],
 
-            // Autoscaling for adaptive load management
+            // Fast autoscaling
             autoscaledPoolOptions: {
-                desiredConcurrencyRatio: 0.8,
-                scaleUpStepRatio: 0.1,
-                scaleDownStepRatio: 0.2,  // Quick scale down on issues
+                desiredConcurrencyRatio: 0.9,
+                scaleUpStepRatio: 0.2,  // Scale up quickly
+                scaleDownStepRatio: 0.1,
             },
 
-            // Stealth: Add random headers and delay to each request
+            // Stealth headers without delays
             preNavigationHooks: [
-                async ({ request }) => {
-                    // Random delay 200-600ms for stealth (fast but not bot-like)
-                    await new Promise(r => setTimeout(r, 200 + Math.random() * 400));
+                async ({ request, crawler: crawlerInstance }) => {
+                    // EARLY ABORT: Stop crawler if we have enough results
+                    if (saved >= RESULTS_WANTED) {
+                        log.info(`✓ Reached ${saved} results, aborting crawler...`);
+                        await crawlerInstance.autoscaledPool?.abort();
+                        return;
+                    }
 
                     request.headers = {
                         ...request.headers,
@@ -615,19 +619,23 @@ async function main() {
                         'Sec-Fetch-Site': 'same-origin',
                         'Sec-Fetch-User': '?1',
                         'Cache-Control': 'max-age=0',
-                        'Pragma': 'no-cache',
                     };
                 }
             ],
 
-            async requestHandler({ request, $, enqueueLinks, log: crawlerLog }) {
+            async requestHandler({ request, $, enqueueLinks, log: crawlerLog, crawler: crawlerInstance }) {
+                // EARLY EXIT: Skip if we already have enough results
+                if (saved >= RESULTS_WANTED) {
+                    return;
+                }
+
                 const label = request.userData?.label || 'LIST';
                 const pageNo = request.userData?.pageNo || 1;
                 const baseSearchUrl = request.userData?.baseSearchUrl || request.url.split('?')[0];
 
                 if (label === 'LIST') {
                     const links = findJobLinks($, request.url);
-                    crawlerLog.info(`[LIST] Page ${pageNo}: ${request.url} → found ${links.length} job links`);
+                    crawlerLog.info(`[LIST] Page ${pageNo}: found ${links.length} jobs`);
 
                     // Filter out already seen URLs
                     const newLinks = links.filter(l => !seenUrls.has(l));
@@ -635,6 +643,11 @@ async function main() {
 
                     if (collectDetails) {
                         const remaining = RESULTS_WANTED - saved;
+                        if (remaining <= 0) {
+                            crawlerLog.info(`[LIST] Limit reached, stopping...`);
+                            await crawlerInstance.autoscaledPool?.abort();
+                            return;
+                        }
                         const toEnqueue = newLinks.slice(0, Math.max(0, remaining));
                         if (toEnqueue.length) {
                             await enqueueLinks({
@@ -667,7 +680,7 @@ async function main() {
                         }
                     }
 
-                    // Handle pagination
+                    // Handle pagination - only if we need more
                     if (saved < RESULTS_WANTED && pageNo < MAX_PAGES && newLinks.length > 0) {
                         const { hasNext, nextUrl } = findNextPageInfo($, pageNo, baseSearchUrl);
                         if (hasNext && nextUrl && !seenUrls.has(nextUrl)) {
@@ -680,15 +693,14 @@ async function main() {
                                     baseSearchUrl
                                 }
                             });
-                            crawlerLog.info(`[LIST] Enqueued next page: ${pageNo + 1}`);
                         }
                     }
                     return;
                 }
 
                 if (label === 'DETAIL') {
+                    // EARLY EXIT: Skip if limit reached
                     if (saved >= RESULTS_WANTED) {
-                        crawlerLog.info(`[DETAIL] Skipping - results limit reached`);
                         return;
                     }
 
@@ -726,13 +738,17 @@ async function main() {
 
                         // Validate - must have at least title
                         if (!merged.title) {
-                            crawlerLog.warning(`[DETAIL] No title found for ${request.url}`);
                             return;
                         }
 
                         await Dataset.pushData(merged);
                         saved++;
-                        crawlerLog.info(`[DETAIL] Saved: "${merged.title}" at ${merged.company} (total: ${saved})`);
+
+                        // Check if we've reached the limit
+                        if (saved >= RESULTS_WANTED) {
+                            crawlerLog.info(`✓ Reached ${saved} results, stopping...`);
+                            await crawlerInstance.autoscaledPool?.abort();
+                        }
 
                     } catch (err) {
                         crawlerLog.error(`[DETAIL] Failed ${request.url}: ${err.message}`);
