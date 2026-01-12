@@ -7,7 +7,7 @@
     "start": "node src/main.js"
   },
   "dependencies": {
-    "apify": "^3.4.5",
+    "apify": "^3.5.2",
     "crawlee": "^3.15.3",
     "cheerio": "^1.0.0-rc.12",
     "got-scraping": "^4.1.2"
@@ -15,6 +15,6 @@
   "engines": {
     "node": ">=18"
   },
-  "author": "",
+  "author": "Shahid",
   "license": "ISC"
 }

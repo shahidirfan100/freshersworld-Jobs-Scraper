@@ -17,7 +17,7 @@
       "type": "string",
       "description": "Search keywords for job title or skills. Examples: 'Software Developer', 'Data Analyst', 'Marketing Executive'",
       "editor": "textfield",
-      "prefill": ""
+      "prefill": "software"
     },
     "location": {
       "title": "Location",
@@ -50,6 +50,7 @@
       "description": "Visit each job page to extract complete description, skills, and application details. Disable for faster but limited data.",
       "editor": "checkbox",
       "default": true,
+      "prefill": true,
       "sectionCaption": "Scraping Options"
     },
     "results_wanted": {
@@ -58,7 +59,8 @@
       "description": "Maximum number of job listings to collect. Set higher for comprehensive data extraction.",
       "minimum": 1,
       "maximum": 10000,
-      "default": 100,
+      "default": 20,
+      "prefill": 20,
       "editor": "number"
     },
     "max_pages": {
@@ -68,7 +70,8 @@
       "minimum": 1,
       "maximum": 500,
       "editor": "number",
-      "default": 50
+      "default": 10,
+      "prefill": 5
     },
     "proxyConfiguration": {
       "title": "Proxy Configuration",
@@ -77,9 +80,11 @@
       "editor": "proxy",
       "default": {
         "useApifyProxy": true,
-        "apifyProxyGroups": [
-          "RESIDENTIAL"
-        ]
+        "apifyProxyGroups": []
+      },
+      "prefill": {
+        "useApifyProxy": true,
+        "apifyProxyGroups": []
       },
       "sectionCaption": "Advanced Settings"
     }
