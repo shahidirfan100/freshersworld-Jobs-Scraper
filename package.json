@@ -1,20 +1,27 @@
 {
   "name": "freshersworld-jobs-scraper",
-  "version": "1.0.0",
+  "version": "1.0",
   "description": "Apify actor to scrape fresher and graduate job listings from Freshersworld.com",
   "type": "module",
   "scripts": {
-    "start": "node src/main.js"
+    "start": "node src/main.js",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix"
   },
   "dependencies": {
-    "apify": "^3.5.2",
-    "crawlee": "^3.15.3",
-    "cheerio": "^1.0.0-rc.12",
-    "got-scraping": "^4.1.2"
+    "apify": "^3.7.2",
+    "cheerio": "^1.2.0",
+    "crawlee": "^3.17.0",
+    "got-scraping": "^4.2.1"
   },
   "engines": {
     "node": ">=18"
   },
-  "author": "Shahid",
-  "license": "ISC"
+  "author": "Shahid Irfan",
+  "license": "ISC",
+  "devDependencies": {
+    "@apify/eslint-config": "^2.0.6",
+    "eslint": "^9.39.4",
+    "eslint-config-prettier": "^10.1.8"
+  }
 }

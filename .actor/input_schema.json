@@ -24,38 +24,11 @@
       "editor": "textfield",
       "prefill": ""
     },
-    "category": {
-      "title": "Job Category",
-      "type": "string",
-      "description": "Filter by job category. Examples: 'IT/Software', 'MBA', 'Core Technical', 'BPO', 'Banking'",
-      "editor": "textfield"
-    },
-    "experience": {
-      "title": "Experience Level",
-      "type": "string",
-      "description": "Filter by experience requirement. Examples: 'Freshers', '0-1 years', '1-3 years', '3-5 years'",
-      "editor": "textfield"
-    },
-    "qualification": {
-      "title": "Qualification",
-      "type": "string",
-      "description": "Filter by education. Examples: 'B.Tech', 'MCA', 'MBA', 'B.Com', 'BCA', 'Diploma'",
-      "editor": "textfield"
-    },
-    "collectDetails": {
-      "title": "Collect Full Details",
-      "type": "boolean",
-      "description": "Visit each job page to extract complete description, skills, and application details. Disable for faster but limited data.",
-      "editor": "checkbox",
-      "default": true,
-      "prefill": true
-    },
     "results_wanted": {
       "title": "Maximum Jobs",
       "type": "integer",
       "description": "Maximum number of job listings to collect. Set higher for comprehensive data extraction.",
       "minimum": 1,
-      "maximum": 10000,
       "default": 20,
       "prefill": 20,
       "editor": "number"
@@ -65,7 +38,6 @@
       "type": "integer",
       "description": "Safety limit on search result pages to crawl. Each page contains ~20 jobs.",
       "minimum": 1,
-      "maximum": 500,
       "editor": "number",
       "default": 10,
       "prefill": 5
@@ -77,11 +49,9 @@
       "editor": "proxy",
       "default": {
         "useApifyProxy": true,
-        "apifyProxyGroups": []
-      },
-      "prefill": {
-        "useApifyProxy": true,
-        "apifyProxyGroups": []
+        "apifyProxyGroups": [
+          "RESIDENTIAL"
+        ]
       }
     }
   },

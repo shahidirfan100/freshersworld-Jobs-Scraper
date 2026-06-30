@@ -1,0 +1,10 @@
+.DS_Store
+.idea
+.vscode
+.zed
+dist
+node_modules
+apify_storage
+storage
+/.playwright-mcp
+package-lock.json
