@@ -2,10 +2,14 @@ FROM apify/actor-node:22
 
 WORKDIR /home/myuser
 
-COPY package*.json ./
-RUN npm install --omit=dev --no-audit --no-fund
+COPY --chown=myuser:myuser package*.json ./
 
-COPY . ./
+RUN npm --quiet set progress=false \
+    && npm install --omit=dev --no-audit --no-fund \
+    && node -e "import('impit').then(m => console.log('impit OK:', Object.keys(m)))" \
+    && rm -r ~/.npm
+
+COPY --chown=myuser:myuser . ./
 
 ENV APIFY_LOG_LEVEL=INFO
 

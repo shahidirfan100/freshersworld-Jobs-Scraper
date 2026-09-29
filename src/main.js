@@ -1,10 +1,17 @@
 import { Actor, log } from 'apify';
 import { load as cheerioLoad } from 'cheerio';
 import { Dataset } from 'crawlee';
-import { gotScraping } from 'got-scraping';
+import { Impit } from 'impit';
 
 const BASE_URL = 'https://www.freshersworld.com';
 const JOBS_PER_PAGE = 20;
+const REQUEST_TIMEOUT_MS = 90000;
+const MAX_ATTEMPTS_PER_PAGE = 5;
+const SESSION_ROTATE_AFTER_FAILURES = 2;
+const RETRY_BASE_DELAY_MS = 2000;
+const RETRY_MAX_DELAY_MS = 20000;
+const INTER_PAGE_DELAY_MS = 1500;
+const MIN_LISTING_BODY_LENGTH = 5000;
 
 const CATEGORY_BY_KEYWORD = {
     software: 'it-software',
@@ -64,6 +71,10 @@ const numberFromInput = (value, fallback, min = 1) => {
     return Number.isFinite(parsed) ? Math.max(min, Math.floor(parsed)) : fallback;
 };
 
+const sleep = (ms) => new Promise((resolve) => {
+    setTimeout(resolve, ms);
+});
+
 const slugify = (value) => normalizeText(value)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -94,6 +105,7 @@ const buildStartUrl = ({ keyword, location, category, startUrl, url }) => {
 
 const buildListingUrl = (baseUrl, pageNo) => {
     const parsed = new URL(baseUrl, BASE_URL);
+    if (pageNo <= 1) return parsed.href;
     parsed.searchParams.set('limit', String(JOBS_PER_PAGE));
     parsed.searchParams.set('offset', String((pageNo - 1) * JOBS_PER_PAGE));
     parsed.searchParams.set('sort-by-order', 'true');
@@ -178,21 +190,110 @@ const extractJobs = (html, context) => {
         .filter((item) => item.title && item.url);
 };
 
-const fetchListingPage = async (url, proxyUrl) => {
-    const response = await gotScraping.get(url, {
-        proxyUrl,
-        headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.9',
-            Referer: BASE_URL,
-            'X-Requested-With': 'XMLHttpRequest',
+const describeUnexpectedPage = (html) => {
+    const body = typeof html === 'string' ? html : String(html || '');
+    const title = /<title[^>]*>([^<]{0,120})/i.exec(body)?.[1]?.trim() || 'n/a';
+    const markers = [];
+    if (/captcha/i.test(body)) markers.push('captcha');
+    if (/access denied/i.test(body)) markers.push('access-denied');
+    if (/just a moment/i.test(body)) markers.push('challenge');
+    if (/internal server error/i.test(body)) markers.push('internal-server-error');
+    return `length=${body.length}, title="${title}"${markers.length ? `, markers=${markers.join(',')}` : ''}`;
+};
+
+const looksLikeListingPage = (body) => body.includes('job-container')
+    || /class="[^"]*jobs-list|id="desktop-job-list"/.test(body);
+
+const createCookieJar = () => {
+    const store = new Map();
+    return {
+        setCookie(cookie, url, cb) {
+            try {
+                const [pair] = String(cookie || '').split(';');
+                const separator = pair.indexOf('=');
+                if (separator > 0) {
+                    const name = pair.slice(0, separator).trim();
+                    const value = pair.slice(separator + 1).trim();
+                    if (/max-age=0|expires=thu, 01 jan 1970/i.test(cookie)) {
+                        store.delete(name);
+                    } else if (name) {
+                        store.set(name, value);
+                    }
+                }
+            } catch {
+                // Ignore malformed cookies.
+            }
+            if (cb) cb(null);
         },
-        timeout: { request: 30000 },
-        retry: { limit: 2 },
+        getCookieString() {
+            return [...store.entries()].map(([name, value]) => `${name}=${value}`).join('; ');
+        },
+    };
+};
+
+const fetchListingPage = async (url, proxyUrl, cookieJar) => {
+    const client = new Impit({
+        browser: 'chrome',
+        ...(proxyUrl && { proxyUrl }),
+        ...(cookieJar && { cookieJar }),
+        timeout: REQUEST_TIMEOUT_MS,
     });
 
-    return response.body;
+    const isPaginated = new URL(url).searchParams.has('offset');
+    const response = await client.fetch(url, {
+        ...(isPaginated && { headers: { 'x-requested-with': 'XMLHttpRequest' } }),
+    });
+    const body = await response.text();
+
+    if (!response.ok) {
+        const error = new Error(`HTTP ${response.status}`);
+        error.statusCode = response.status;
+        throw error;
+    }
+
+    if (body.length < MIN_LISTING_BODY_LENGTH && !looksLikeListingPage(body)) {
+        const error = new Error(`Server error page delivered with HTTP 200 ${describeUnexpectedPage(body)}`);
+        error.statusCode = 502;
+        throw error;
+    }
+
+    return body;
+};
+
+const TEMPORARY_ERROR_CODES = new Set([
+    'ETIMEDOUT',
+    'ECONNRESET',
+    'ECONNREFUSED',
+    'EPIPE',
+    'EAI_AGAIN',
+    'ERR_SOCKET_CONNECTION_TIMEOUT',
+]);
+
+const isTemporaryFailure = (error) => {
+    const status = error?.statusCode || error?.response?.statusCode;
+    if (status) return status === 429 || status >= 500;
+    const code = error?.code || error?.cause?.code;
+    if (TEMPORARY_ERROR_CODES.has(code)) return true;
+    const message = `${error?.cause?.message || ''} ${error?.message || ''}`;
+    return /timeout|socket hang up|network|connection|unexpected.?eof|close_notify|tls|reset by peer/i.test(message);
+};
+
+const retryDelayMs = (error, attempt) => {
+    const retryAfter = Number(error?.response?.headers?.['retry-after']);
+    if (Number.isFinite(retryAfter) && retryAfter > 0) {
+        return Math.min(retryAfter * 1000, RETRY_MAX_DELAY_MS);
+    }
+    const backoff = RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
+    const jitter = Math.random() * 1000;
+    return Math.min(backoff + jitter, RETRY_MAX_DELAY_MS);
+};
+
+const failureReason = (error) => {
+    const status = error?.statusCode || error?.response?.statusCode;
+    if (status) return `HTTP ${status}`;
+    const code = error?.code || error?.cause?.code;
+    const message = error?.cause?.message || error?.message;
+    return code ? `${code}: ${message}` : message;
 };
 
 async function main() {
@@ -216,18 +317,62 @@ async function main() {
             ? await Actor.createProxyConfiguration({ ...proxyConfiguration })
             : undefined;
 
+        const cookieJar = createCookieJar();
+        const runId = Math.random().toString(36).slice(2, 10);
+        let sessionSlot = 0;
+        let failuresOnSlot = 0;
+
+        const resolveProxyUrl = async () => {
+            if (!proxyConf) return undefined;
+            const sessionId = `fw-${runId}-${sessionSlot}`;
+            try {
+                return await proxyConf.newUrl(sessionId);
+            } catch {
+                return proxyConf.newUrl();
+            }
+        };
+
+        const registerProxyFailure = () => {
+            failuresOnSlot += 1;
+            if (failuresOnSlot >= SESSION_ROTATE_AFTER_FAILURES) {
+                sessionSlot += 1;
+                failuresOnSlot = 0;
+            }
+        };
+
+        const fetchPageWithRetry = async (listingUrl, pageNo) => {
+            for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_PAGE; attempt++) {
+                const proxyUrl = await resolveProxyUrl();
+                try {
+                    return await fetchListingPage(listingUrl, proxyUrl, cookieJar);
+                } catch (error) {
+                    if (attempt >= MAX_ATTEMPTS_PER_PAGE || !isTemporaryFailure(error)) throw error;
+                    registerProxyFailure();
+                    const delay = retryDelayMs(error, attempt);
+                    log.warning(`Page ${pageNo} request failed (attempt ${attempt}/${MAX_ATTEMPTS_PER_PAGE}): ${failureReason(error)}. Retrying in ${Math.round(delay / 1000)}s.`);
+                    await sleep(delay);
+                }
+            }
+            throw new Error(`Page ${pageNo} exhausted retries`);
+        };
+
         const seen = new Set();
         let totalSaved = 0;
         let totalDuplicates = 0;
-        const collectedItems = [];
 
         log.info(`Starting Freshersworld extraction. Target: ${resultsWanted} results, max ${maxPages} pages.`);
 
         for (let pageNo = 1; pageNo <= maxPages && totalSaved < resultsWanted; pageNo++) {
             const listingUrl = buildListingUrl(baseSearchUrl, pageNo);
-            const proxyUrl = proxyConf ? await proxyConf.newUrl() : undefined;
 
-            const html = await fetchListingPage(listingUrl, proxyUrl);
+            let html;
+            try {
+                html = await fetchPageWithRetry(listingUrl, pageNo);
+            } catch (error) {
+                log.warning(`Page ${pageNo} could not be fetched after retries (${failureReason(error)}). Continuing with ${totalSaved} saved jobs.`);
+                break;
+            }
+
             const pageItems = extractJobs(html, {
                 pageNo,
                 offset: (pageNo - 1) * JOBS_PER_PAGE,
@@ -235,7 +380,11 @@ async function main() {
             });
 
             if (!pageItems.length) {
-                log.info(`No jobs found on page ${pageNo}. Stopping.`);
+                if (pageNo === 1) {
+                    log.warning(`Page 1 returned no job cards (${describeUnexpectedPage(html)}).`);
+                } else {
+                    log.info(`No jobs found on page ${pageNo}. Stopping.`);
+                }
                 break;
             }
 
@@ -252,15 +401,15 @@ async function main() {
             const batch = uniqueItems.slice(0, remaining);
 
             if (batch.length) {
-                collectedItems.push(...batch);
+                await Dataset.pushData(batch);
                 totalSaved += batch.length;
+                log.info(`Saved ${batch.length} jobs from page ${pageNo}. Total: ${totalSaved}/${resultsWanted}.`);
             }
 
             if (pageItems.length < JOBS_PER_PAGE) break;
-        }
-
-        if (collectedItems.length) {
-            await Dataset.pushData(collectedItems);
+            if (pageNo < maxPages && totalSaved < resultsWanted) {
+                await sleep(INTER_PAGE_DELAY_MS);
+            }
         }
 
         log.info(`Finished. Saved ${totalSaved} unique job listings. Duplicates skipped: ${totalDuplicates}.`);
