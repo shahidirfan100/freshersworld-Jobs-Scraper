@@ -65,11 +65,20 @@
           "experience",
           "qualification",
           "job_type",
+          "employment_type",
+          "job_category",
           "skills",
           "industry",
           "date_posted",
+          "date_posted_iso",
           "valid_through",
           "description_text",
+          "company_description",
+          "hiring_process",
+          "who_can_apply",
+          "locality",
+          "state",
+          "country",
           "apply_link",
           "url"
         ]
@@ -102,7 +111,15 @@
             "format": "text"
           },
           "job_type": {
-            "label": "Job Type",
+            "label": "Listing Badge",
+            "format": "text"
+          },
+          "employment_type": {
+            "label": "Employment Type",
+            "format": "text"
+          },
+          "job_category": {
+            "label": "Job Category",
             "format": "text"
           },
           "skills": {
@@ -114,15 +131,43 @@
             "format": "text"
           },
           "date_posted": {
-            "label": "Posted Date",
+            "label": "Posted",
             "format": "text"
           },
+          "date_posted_iso": {
+            "label": "Posted Date",
+            "format": "date"
+          },
           "valid_through": {
-            "label": "Deadline",
-            "format": "text"
+            "label": "Apply Before",
+            "format": "date"
           },
           "description_text": {
             "label": "Description",
+            "format": "text"
+          },
+          "company_description": {
+            "label": "About Company",
+            "format": "text"
+          },
+          "hiring_process": {
+            "label": "Hiring Process",
+            "format": "text"
+          },
+          "who_can_apply": {
+            "label": "Who Can Apply",
+            "format": "text"
+          },
+          "locality": {
+            "label": "Locality",
+            "format": "text"
+          },
+          "state": {
+            "label": "State",
+            "format": "text"
+          },
+          "country": {
+            "label": "Country",
             "format": "text"
           },
           "apply_link": {

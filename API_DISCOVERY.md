@@ -1,71 +1,267 @@
-# Freshersworld API Discovery
+# Freshersworld Source Notes
+
+Verified on 2026-10-22 against the live site with `impit` 0.14.7. These notes describe the source behavior the Actor depends on, not a public API contract. Freshersworld can change markup or edge behavior without notice.
 
 ## Selected source
 
-- **Source type:** server-rendered HTML listing pages (not a JSON API).
-- **Endpoint (page 1):** `https://www.freshersworld.com/jobs/category/<category>-job-vacancies`
-- **Endpoint (page 2+):** same URL + `?limit=20&offset=<n>&sort-by-order=true`
-- **Method:** GET
-- **Auth:** none
-- **Pagination:** `limit` and `offset` query parameters. `offset = (page - 1) * 20`.
-- **Record selector:** `.job-container` cards; each card carries `job_id` and `job_display_url` attributes.
-- **Fields available:** job_id, job_display_url, title, company, company logo, location, salary, experience, qualification, job badge/type, description excerpt, posted text, valid-through/last-date text.
-- **Client used:** `impit` Chrome profile (`http2` is not configurable; see below).
-- **Decision:** HTML parsing with `cheerio` is the correct source. There is no stable public JSON job API.
+- Source type: server-rendered HTML with embedded JSON-LD on job detail pages.
+- No stable public JSON job API was found.
+- Listing method: HTTP GET, no authentication.
+- Detail method: HTTP GET, one request per job.
+- Parser: `cheerio`.
+- Client: `impit` with browser impersonation profiles.
 
-## How the site's own pagination works
+## Search routes
 
-- The listing page's inline script (`job_listing_new_design_*.min.js`) handles `.ajax_pagination` clicks by GET-ing the link's `href` (the listing URL + offset params) with jQuery `$.ajax`, then injecting the response into `#sort-jobs`.
-- That means the "AJAX" response is the same listing HTML fragment, not JSON. There is no separate JSON endpoint.
-- jQuery's `$.ajax` adds `X-Requested-With: XMLHttpRequest`, so offset requests are sent with that header; the initial page-1 navigation is not.
-
-## Endpoint probes (re-verified 2026-09-29, from scratch)
-
-| Candidate | Result | Decision |
+| Mode | URL shape | Result |
 |---|---|---|
-| `/jobs/category/<cat>-job-vacancies` (plain) | 200, 20 `.job-container` cards | **Selected** |
-| `/jobs/category/<cat>-job-vacancies?limit=20&offset=20&sort-by-order=true` | 200, 20 cards, compact fragment (~124 KB) | **Selected for page 2+** |
-| `/jobs/jobsearch/<keyword>-jobs` | 200, 20 cards | Valid keyword route, but category mapping is used instead for stable coverage |
-| `/jobs/search-q-<keyword>` | 404 | Rejected |
-| `/jobs-in-<city>` (no numeric id) | 404 | Rejected |
-| `script#__NEXT_DATA__` | absent | n/a |
-| `script[type="application/ld+json"]` | page/breadcrumb metadata only | Rejected |
-| `api.freshersworld.com/*` | 401 Unauthorized for tested public paths | Rejected |
-| `/site/Ajax_DigitalKitesV1`, `/site/keyword`, `/site/cities` | UI assets / autocomplete only | Rejected |
-| `robots.txt` `Disallow: /jobs/getjobs` | no working public JSON response found on this route | Rejected |
+| Category | `/jobs/category/<category>-job-vacancies` | 200, 20 cards |
+| Keyword | `/jobs/jobsearch?keyword=<keyword>` | 200, 20 cards, total count and pagination |
+| Keyword SEO landing | `/jobs/jobsearch/<keyword-slug>-jobs` | Static page for some terms, 19 cards, no pagination |
+| Keyword and location | `/jobs/jobsearch/<keyword-slug>-jobs-in-<location-slug>` | 200, 20 cards, paginated |
+| Location | `/jobs/jobsearch/jobs-in-<location-slug>` | 200, 20 cards, paginated |
+| Country-wide India | `/jobs/jobsearch/jobs-in-india` | Static page, 19 cards, no pagination |
+| Verbose location | `/jobs-in-city/<numeric-id>` | 200, not needed for search |
 
-- `sitemap-index.xml` → `sitemap-activejobs-1.xml` lists active job URLs, but it is unfiltered and needs one detail request per job, so the listing endpoint remains the primary source.
+The keyword query route is the primary keyword source. It returns the full result count and honors `offset`. The URL-slug keyword route is an SEO landing page and cannot be trusted to paginate. `admin` returns 19 cards and no pagination on the slug route, but 8031 results and normal pagination on the query route.
 
-## Edge behavior (the source of the HTTP 500 failures)
+The keyword and location slug route paginates. Mumbai returned 499 total and software in Mumbai returned 149 total. The India country page is a static landing page with 19 cards, so the Actor returns those 19 and then stops on duplicates.
 
-- The origin is `nginx/1.18.0 (Ubuntu)`. On some requests it returns a small (588-byte) `500 Internal Server Error` page instead of the listing.
-- The 500 is **not** caused by a specific query parameter or the `Referer`/`X-Requested-With` headers alone:
-  - Requests with and without those headers both returned 200 once a session was warm.
-  - The same listing URL and the same offset URL returned both 200 and 500 at different times on the same host.
-- The 500 correlates with **cold/flagged sessions**: right after a fresh start, some requests are rejected with the small error page, while requests that do succeed can take ~30-55s on a cold cache and ~1-10s once warm/cached.
-- A successful listing response sets a `prodfwforum=<id>; path=/; domain=.freshersworld.com` cookie and `cache-control: max-age=7200, public`.
-- Not a universal IP block: the listing page returned 200 through multiple unrelated public HTTP proxies and from a direct connection; some proxies got the site's own 403/500, but many got the full 20-card page.
-- Client/transport comparison showed no consistent winner: `impit` (HTTP/2) and `got-scraping` (`http2: false`/`true`) all returned 200 through the same cold proxies in testing. `firefox` and `okhttp` impit profiles were less reliable than `chrome`.
+`startUrl` can point at any Freshersworld listing or category page. The Actor rejects hostnames that do not end in `freshersworld.com`.
 
-## Rejected candidates (why)
+## Pagination
 
-- JSON/API endpoints: none exist publicly; the site is server-rendered and its pagination re-requests the same HTML.
-- Browser automation: unnecessary for a server-rendered source and does not address the transient edge 500s; adds heavy Docker/browser dependencies while the HTTP flow already returns complete cards.
-- Detail JSON-LD/detail endpoints: require one request per job and displayed inconsistent availability.
+Page 1 uses the normal listing URL. Page 2 and later use query parameters:
 
-## Implementation notes (current)
+```text
+?limit=20&offset=<n>&sort-by-order=true
+```
 
-- The actor stays fully HTTP-based (`impit`, Chrome profile) with `cheerio` parsing. No Playwright/Patchright needed.
-- **Persistent cookie jar**: the `prodfwforum` cookie returned by the listing is stored and sent on subsequent requests (browser-like session continuity).
-- **Sticky proxy sessions**: pages and retries reuse one session id (`fw-<runId>-<slot>`) so the exit IP can warm up. The session slot is rotated only after 2 consecutive temporary failures, instead of switching IP on every attempt.
-- **Headers**: no `Referer` is sent on the initial request; offset (AJAX-style) requests send `X-Requested-With: XMLHttpRequest`, matching the site's own jQuery pagination. Fingerprint headers are left to `impit`.
-- **Timeouts**: 90s per request, because a cold listing response can take ~30-55s.
-- **Bounded recovery**: up to 5 attempts per page with jittered exponential backoff (2-20s) on 429/5xx/timeouts/TLS-EOF. The 588-byte nginx 500 page and 200-wrapped error pages (body < 5 KB with no listing markup) are treated as temporary failures.
-- **Graceful degradation**: if a page still fails, the run logs a warning and stops with the results already collected instead of failing the whole run.
-- Output contract preserved: `job_id`, `title`, `company`, `company_logo`, `location`, `salary`, `experience`, `qualification`, `job_type`, `is_featured`, `is_hot_job`, `description_text`, `date_posted`, `valid_through`, `apply_link`, `url`, `source_page`, `source_offset`, `source_url`, `_source`.
+- `offset = (page - 1) * 20`.
+- `page=<n>` is ignored by the source.
+- The Actor uses 20 listings per page.
+- Page 1 returns the full page, about 1.5 MB in the tested runs.
+- Offset pages return an HTML fragment, about 126 KB in the tested runs.
+- Offset requests should send `x-requested-with: XMLHttpRequest` and a listing `referer`. The site's own jQuery pagination sends these headers.
+- The first page does not need the AJAX header.
+
+The listing response contains `.job-container` cards with `job_id` and `job_display_url` attributes. The total count comes from body text such as `Showing 1-20 of 3103`, with a title prefix as fallback.
+
+The Actor stops paginating when any of these happens:
+
+- The requested result count is reached.
+- `max_pages` is reached.
+- The parsed total says the current page is the last one.
+- A page cannot be recovered after retries.
+- A page returns no usable cards.
+- A page contains only duplicate jobs.
+
+A short page does not stop the run. Some listing pages return 19 usable cards because one card is missing a title or URL. The Actor requests the next offset and stops only on an empty or duplicate-only page when no total count is available.
+
+## Detail pages
+
+Job detail pages provide two useful sources.
+
+### JSON-LD
+
+A `JobPosting` object is present in `script[type="application/ld+json"]`. Tested fields:
+
+- `datePosted`
+- `validThrough`
+- `title`
+- `description` (HTML)
+- `employmentType`
+- `industry`
+- `qualifications`
+- `experienceRequirements.monthsOfExperience`
+- `hiringOrganization.name`
+- `identifier.value`
+- `baseSalary`
+- `jobLocation[0].address`
+
+The description is converted to plain text and capped at 20,000 characters.
+
+### DOM pairs
+
+Detail labels use `.job-part-head`, followed by `.job-part-detail`:
+
+- Role
+- Education
+- Who can apply
+- Hiring Process
+- Employment Type
+- Job Id
+- Job Category
+- Locality Address
+- State
+- Country
+
+Skills, when present, are in `.skills-detail .elig_pos a`. The company description is in `.about-company-block .about-section`, with the block itself as fallback.
+
+Not every job publishes skills, locality, industry, salary, or a deadline. Missing values are omitted from the record.
+
+## Request profile tests
+
+Tested with `impit` 0.14.7 from a direct connection:
+
+| Profile family | Tested range | Result |
+|---|---|---|
+| Chrome | 100 to 151 | 200 on listing and detail pages |
+| Firefox | 128 to 144 | 200 on listing and detail pages |
+| okhttp | Multiple versions | 403 from `awselb/2.0` |
+| iOS 18 | `ios18` | Mobile layout; no cards on page 1, cards on offset pages, JSON-LD on detail |
+
+Selected profile ladder:
+
+```text
+chrome, chrome142, chrome131, firefox, firefox144, ios18
+```
+
+`chrome` is the first choice. Later profiles are fallbacks. The iOS profile is last because its page-1 layout differs from desktop.
+
+## Rejected candidates
+
+| Candidate | Result |
+|---|---|
+| `api.freshersworld.com/*` | 401 Unauthorized on tested public paths |
+| `m.freshersworld.com` | DNS failure |
+| `/jobs/getjobs` | 404; listed as disallowed in `robots.txt` |
+| `/jobs/search-q-<keyword>` | 404 |
+| `/jobs-in-<city>` without a numeric id | 404 |
+| `script#__NEXT_DATA__` | Not present |
+| Sitemap job URLs | Available but unfiltered; one detail request per job is still needed |
+
+The Actor does not use browser automation. The source is server-rendered, and HTTP requests return the complete cards and detail data.
+
+## Resilience behavior
+
+- 90-second request timeout.
+- 3 attempts for listing pages and 3 for detail pages.
+- Retry base delay 1.5 seconds, capped at 15 seconds, with jitter.
+- Temporary failures include timeouts, connection resets, DNS errors, TLS errors, 403, 408, 425, 429, and 5xx responses.
+- Block markers include the small nginx 403 page, `awselb`, Cloudflare challenges, Incapsula, and common human-verification pages.
+- The session rotates its profile and proxy session after 2 consecutive temporary failures.
+- A cookie jar stores cookies returned by the site and sends them on later requests.
+- A listing response is accepted only when it contains `job_id="`, `job_display_url=`, or an `ItemList` JSON-LD block.
+- A detail response is accepted only when it contains `JobPosting`, `job-part-head`, `job-detail-section`, or `job-desc`.
+- Detail pages over 4,000,000 characters are skipped and the card record is kept.
+- Raw HTML descriptions over 200,000 characters are stripped without a DOM parse.
+- If a detail request still fails, the card record is saved with `detail_enriched: false`.
+- If a listing page still fails, the run stops with the records already saved instead of failing the whole run.
+- If the run saves 0 records, it exits with a failure and a clear message instead of reporting success with an empty dataset.
+- Detail enrichment uses 4 concurrent requests. Listing pages run one at a time with a 1-second pause between pages.
+
+## Search mode rules
+
+The input contract has four search modes:
+
+1. `startUrl` alone.
+2. `keyword` alone.
+3. `location` alone.
+4. `keyword` plus `location`.
+
+`startUrl` takes precedence and ignores keyword and location. Without `startUrl`, keyword and location are combined when both are present. If every search field is empty, the Actor logs a warning and uses the documented `software` fallback.
+
+The input schema gives `keyword` a Console prefill but no runtime default. A keyword default would be injected into location-only and URL runs by `Actor.getInput()`, which would change the selected search mode. This is a deliberate contract exception to the single-prefill-plus-default convention. The Store health test still receives the keyword prefill, and the empty-input fallback is handled in code.
+
+City aliases:
+
+```text
+bengaluru -> bangalore
+bombay -> mumbai
+madras -> chennai
+calcutta -> kolkata
+gurugram -> gurgaon
+mysuru -> mysore
+mangaluru -> mangalore
+vizag -> visakhapatnam
+cochin -> kochi
+ernakulam -> kochi
+new-delhi -> delhi
+delhi-ncr -> delhi
+navi-mumbai -> mumbai
+```
+
+## Output contract
+
+Current fields:
+
+```text
+job_id
+title
+company
+company_logo
+location
+salary
+experience
+qualification
+job_type
+is_featured
+is_hot_job
+description_text
+date_posted
+date_posted_iso
+valid_through
+apply_link
+url
+job_category
+employment_type
+skills
+industry
+company_description
+hiring_process
+who_can_apply
+locality
+state
+country
+detail_enriched
+```
+
+`job_type`, `skills`, `industry`, and `locality` are optional. Empty values are not written.
 
 ## Local validation
 
-- `results_wanted=20`, no proxy: 20 items saved, 0 duplicates.
-- `results_wanted=60`, `max_pages=5`, no proxy: 60 items saved across 3 pages, 0 duplicates.
-- `results_wanted=20` through a public HTTP proxy: 20 items saved (cookie-jar + sticky-session path exercised).
+Final matrix, no proxy, direct connection:
+
+| Case | Input | Result | Time |
+|---|---|---|---|
+| Keyword | `software`, 20 results, 2 pages | 20 unique, 20 enriched | 28s |
+| Keyword pagination | `admin`, 40 results, 2 pages | 40 unique, 40 enriched | 32s |
+| Keyword and location | `software` in Bangalore, 10 results | 10 unique, 10 enriched | 11s |
+| Location | Mumbai, 10 results | 10 unique, 10 enriched | 24s |
+| Start URL | IT software category, 10 results | 10 unique, 10 enriched | 22s |
+| Page cap | `software`, 60 wanted, 2 pages | 40 unique, cap warning | 40s |
+| Analyst | `data analyst`, 5 results | 5 unique, 5 enriched | 8s |
+| Alias | `java` in Bengaluru, 5 results | 5 unique, 5 enriched | 13s |
+| Single | `python`, 1 result | 1 unique, 1 enriched | 8s |
+| Bad host | `example.com` start URL | Exit 1 with a clear error | 1s |
+| No listings | Freshersworld homepage start URL | Exit 1 with a clear error | 6s |
+
+An early location-only test hit a V8 zone allocation error after 7 records. The schema keyword default was still present at that point, so the run was actually executing a keyword plus location search. After removing the default and adding the oversized-response guards, location-only and the full matrix passed. We did not isolate the exact trigger of the early crash.
+
+`npm run lint` passes with zero errors.
+
+## Cloud validation
+
+- Actor: https://console.apify.com/actors/bzpdmX0Dsy2cWOkS2
+- Latest build: `1.0.4`, `SUCCEEDED`
+- Runtime: 4096 MB, Node 22
+
+The pagination regression used build `1.0.2`. Build `1.0.4` changes the default proxy setting to no proxy and updates the README.
+
+| Run | Build | Input | Result | Time |
+|---|---|---|---|---|
+| Pagination regression | `1.0.2` | `admin`, 200 wanted, 10 pages, no proxy | 199 unique, 1 duplicate | 61s |
+| Health test, residential proxy | `1.0.2` | `software`, default limits, residential proxy | 20 unique, 20 enriched | 78s |
+| Location only | `1.0.2` | Mumbai, 5 results, no proxy | 5 unique, 5 enriched | 2s |
+| Health test, default no proxy | `1.0.4` | `software`, default limits | 20 unique, 20 enriched | 3s |
+
+The pagination run saved 20 listings on pages 1 to 8, 19 on page 9, and 20 on page 10. One duplicate reduced the final count from 200 to 199. Page 11 was not requested because `max_pages` was 10.
+
+Pagination regression run: https://console.apify.com/actors/bzpdmX0Dsy2cWOkS2/runs/Oz110uT6JRKMIAF8O
+
+Residential-proxy health run: https://console.apify.com/actors/bzpdmX0Dsy2cWOkS2/runs/T0UDeIYBF0HxtukfG
+
+Location-only run: https://console.apify.com/actors/bzpdmX0Dsy2cWOkS2/runs/rJKaU97tfG2rljMQV
+
+Default no-proxy health run: https://console.apify.com/actors/bzpdmX0Dsy2cWOkS2/runs/eUGyW4NXlXNOXs0ur
