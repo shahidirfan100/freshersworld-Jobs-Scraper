@@ -265,3 +265,36 @@ Residential-proxy health run: https://console.apify.com/actors/bzpdmX0Dsy2cWOkS2
 Location-only run: https://console.apify.com/actors/bzpdmX0Dsy2cWOkS2/runs/rJKaU97tfG2rljMQV
 
 Default no-proxy health run: https://console.apify.com/actors/bzpdmX0Dsy2cWOkS2/runs/eUGyW4NXlXNOXs0ur
+
+## Dependency update validation
+
+Revalidated locally on 2026-12-24 after updating `apify` 3.8.0 to 4.0.0, `impit` 0.14.7 to 0.14.12, and dev tooling to the latest peer-compatible releases (`eslint` 9.39.5, `eslint-config-prettier` 10.2.0, `@apify/eslint-config` 2.0.6, `cheerio` 1.2.0). `eslint` 10 is not installed because `@apify/eslint-config` 2.0.6 requires `eslint ^9.19.0`.
+
+- `npm run lint`: passes with zero errors.
+- Keyword, 20 results, 3 pages, no proxy: 20 unique, 20 enriched.
+- Keyword, 40 results, 2 pages, no proxy: 40 unique, 40 enriched.
+- Keyword and location (`software` in Bangalore), 40 results, 2 pages, no proxy: 37 unique, 37 enriched, 3 duplicates skipped.
+- Location (Mumbai), 30 results, 2 pages, no proxy: 30 unique, 30 enriched.
+- Start URL (IT software category), 40 results, 2 pages, no proxy: 40 unique, 40 enriched.
+- Bad host start URL: exit 1 with `startUrl must point to freshersworld.com`.
+- Freshersworld homepage start URL: exit 1 with `No job listings were saved`, no records.
+
+## Cloud validation after dependency update
+
+Build `1.0.5` (Node 22.24.0 in the cloud image) was deployed on 2026-12-24 and tested with `apify call`. Each row is a separate cloud run on build `1.0.5`; times are total CLI call time including container startup.
+
+| Run | Input | Result | Call time |
+|---|---|---|---|
+| `juife70vphbWGyf9i` | `software`, 5 results, 1 page, no proxy | 5 unique, 5 enriched | 7.8s |
+| `iFblutGM2aRxyH1lY` | `{}` (empty input) | 20 unique, 20 enriched; used `software` fallback and defaults | 12.5s |
+| `m0erAUqQ2RlP8ejNk` | `software`, 20 results, 3 pages, no proxy | 20 unique, 20 enriched | 9.3s |
+| `ivE8jWnLWRwi28C9K` | `software`, 60 results, 3 pages, no proxy | 58 unique, 58 enriched; 2 duplicates skipped and `max_pages=3` reached | 16.4s |
+| `9tcpkxdACVfWITUAH` | `admin`, 40 results, 2 pages, no proxy | 40 unique, 40 enriched | 14.5s |
+| `8fMULTQkWNyliTsha` | `software` in Bangalore, 30 results, 2 pages, no proxy | 30 unique, 30 enriched; 5 duplicates skipped | 11.2s |
+| `qzcZRCZwQn09SpJGg` | Mumbai, 30 results, 2 pages, no proxy | 30 unique, 30 enriched | 11.7s |
+| `kJ9VyNGepS1W37yVK` | IT software category `startUrl`, 40 results, 2 pages, no proxy | 40 unique, 40 enriched | 13.8s |
+| `unlb3jE3ZI6wpxs2w` | `software`, 30 results, 1 page, no proxy | 20 unique, 20 enriched; `max_pages=1` cap warning observed | 13.9s |
+| `Vmxcgad6lQvgcHlkG` | `software`, 20 results, 3 pages, Apify Proxy (`useApifyProxy: true`) | FAILED, HTTP 403 on all 3 attempts, 0 records | 16.0s |
+| `k8ezZePACyds4GKtR` | `software`, 20 results, 3 pages, Apify Proxy `RESIDENTIAL` group | 20 unique, 20 enriched | 14.9s |
+
+The datacenter Apify Proxy run received HTTP 403 on listing page 1 for `chrome`, `chrome142`, and `chrome131`. Explicit `apifyProxyGroups: ["RESIDENTIAL"]` succeeded. Build `1.0.7` changed the input schema default to `{"useApifyProxy": true, "apifyProxyGroups": ["RESIDENTIAL"]}`. A cloud run with empty input `{}` on build `1.0.7` (`vuYUhgA800vmpTkPL`) succeeded with 20 unique, 20 enriched records in 12.8s, and its stored INPUT confirmed the residential proxy default was applied. Custom proxy URLs were not tested because no custom proxy endpoint was available.

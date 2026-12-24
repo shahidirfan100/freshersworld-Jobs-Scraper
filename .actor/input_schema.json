@@ -42,10 +42,13 @@
     "proxyConfiguration": {
       "title": "Proxy Configuration",
       "type": "object",
-      "description": "Choose no proxy, Apify Proxy, or custom proxy URLs.",
+      "description": "Default uses Apify residential proxy because Freshersworld blocks Apify datacenter proxy IPs with HTTP 403. Choose no proxy, Apify Proxy, or custom proxy URLs.",
       "editor": "proxy",
       "default": {
-        "useApifyProxy": false
+        "useApifyProxy": true,
+        "apifyProxyGroups": [
+          "RESIDENTIAL"
+        ]
       }
     }
   },

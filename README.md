@@ -12,7 +12,7 @@ Use it to track fresher and graduate hiring, compare pay and experience requirem
 - Keep source URLs and job IDs so every record can be checked against Freshersworld.
 - Run on demand or on a schedule through Apify.
 - Export the dataset to CSV, Excel, JSON, XML, or the Apify API.
-- Run without a proxy by default. Add Apify or custom proxies when you need them.
+- Apify residential proxy is enabled by default. Choose no proxy or custom proxy URLs when needed; Freshersworld blocks Apify datacenter proxy IPs.
 
 ## What data can you extract from Freshersworld?
 
@@ -68,7 +68,7 @@ Search precedence is simple. A `startUrl` is used by itself and ignores `keyword
 | `location` | String | No | None | Indian city or region to filter jobs by. |
 | `results_wanted` | Integer | No | `20` | Maximum number of jobs to save. |
 | `max_pages` | Integer | No | `10` | Maximum result pages to request. Each page holds up to 20 jobs. |
-| `proxyConfiguration` | Object | No | No proxy | Proxy settings for the run. |
+| `proxyConfiguration` | Object | No | Apify `RESIDENTIAL` proxy | Proxy settings for the run. Freshersworld blocks Apify datacenter proxy IPs. |
 
 `keyword` has no runtime default because keyword, location, and URL are separate search modes. A schema default would be added to location-only and URL runs, which would change the search. The empty-input fallback only runs when no search field is supplied.
 
@@ -154,7 +154,7 @@ The Actor converts city names to Freshersworld URL slugs. It maps common alterna
 - Use `max_pages` as a safety limit when a keyword returns thousands of jobs.
 - Use a specific job title or skill for a narrower dataset. Use a city alone to collect every role in that city.
 - Use `startUrl` when you want a category page, a saved search, or a location page exactly as Freshersworld renders it.
-- The default is no proxy. Add Apify or custom proxies for runs that need them.
+- The default is Apify residential proxy. Select no proxy for direct requests or use custom proxy URLs. Apify datacenter proxy IPs receive HTTP 403 from Freshersworld.
 - If a detail page is unavailable, the Actor still saves the listing card data and sets `detail_enriched` to `false`.
 - If a field is empty across many records, check the source listing before assuming the Actor failed.
 

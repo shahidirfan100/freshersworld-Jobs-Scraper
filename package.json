@@ -9,18 +9,18 @@
     "lint:fix": "eslint . --fix"
   },
   "dependencies": {
-    "apify": "^3.7.2",
+    "apify": "^4.0.0",
     "cheerio": "^1.2.0",
-    "impit": "0.14.7"
+    "impit": "0.14.12"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.15.0"
   },
   "author": "Shahid Irfan",
   "license": "ISC",
   "devDependencies": {
     "@apify/eslint-config": "^2.0.6",
-    "eslint": "^9.39.4",
-    "eslint-config-prettier": "^10.1.8"
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0"
   }
 }
